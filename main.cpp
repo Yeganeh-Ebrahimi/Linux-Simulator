@@ -1,16 +1,16 @@
 #include <iostream>
 #include <sstream>
-#include <string>
-
+#include <fstream>
+#include <vector>
+#include <algorithm>
 using namespace std;
 
-// 1.Structure for File/Directory Node
+
 struct DirectoryNode {
     string name;
     DirectoryNode* child;
     DirectoryNode* sibling;
     bool isFile;
-
     DirectoryNode(string n, bool file = false) {
         name = n;
         child = nullptr;
@@ -18,21 +18,19 @@ struct DirectoryNode {
         isFile = file;
     }
 };
-
-void addChild(DirectoryNode* parent, DirectoryNode* childNode) {
+void addChild(DirectoryNode* parent, DirectoryNode* child) {
     if (!parent->child) {
-        parent->child = childNode;
-    } else {
+        parent->child = child;
+    }
+    else {
         DirectoryNode* temp = parent->child;
         while (temp->sibling) {
             temp = temp->sibling;
         }
-        temp->sibling = childNode;
+        temp->sibling = child;
     }
 }
-
 DirectoryNode* findChild(DirectoryNode* parent, const string& name) {
-    if (!parent) return nullptr;
     DirectoryNode* temp = parent->child;
     while (temp) {
         if (temp->name == name)
@@ -42,96 +40,68 @@ DirectoryNode* findChild(DirectoryNode* parent, const string& name) {
     return nullptr;
 }
 
-// 2.Path Management (Stack using Linked List)
-struct PathNode {
-    DirectoryNode* dir;
-    PathNode* next;
 
-    PathNode(DirectoryNode* d) {
+struct Node {
+    DirectoryNode* dir;
+    Node* next;
+
+    Node(DirectoryNode* d) {
         dir = d;
         next = nullptr;
     }
 };
-
-class PathList {
+class Stack {
 private:
-    PathNode* head;
-    PathNode* tail;
+    Node* top;
 
 public:
-    PathList() {
-        head = tail = nullptr;
-    }
-
-    void clear() {
-        while (head) {
-            PathNode* temp = head;
-            head = head->next;
-            delete temp;
-        }
-        tail = nullptr;
+    Stack() {
+        top = nullptr;
     }
 
     void push(DirectoryNode* dir) {
-        PathNode* newNode = new PathNode(dir);
-        if (!head) {
-            head = tail = newNode;
-        } else {
-            tail->next = newNode;
-            tail = newNode;
-        }
+        Node* newNode = new Node(dir);
+        newNode->next = top;
+        top = newNode;
     }
 
-    void removeLast() {
-        if (!head) return;
-        if (head == tail && head->dir->name == "root") return; 
-        
-        if (head == tail) {
-            delete head;
-            head = tail = nullptr;
-            return;
-        }
-        PathNode* temp = head;
-        while (temp->next != tail) {
-            temp = temp->next;
-        }
-        delete tail;
-        tail = temp;
-        tail->next = nullptr;
+    void pop() {
+        if (!top) return;
+        Node* temp = top;
+        top = top->next;
+        delete temp;
     }
 
-    DirectoryNode* Last() {
-        return tail ? tail->dir : nullptr;
+    DirectoryNode* peek() {
+        return top ? top->dir : nullptr;
     }
 
-    void print() {
-        if (!head) {
-            cout << "/" << endl;
-            return;
+    bool isEmpty() {
+        return top == nullptr;
+    }
+
+    void clear() {
+        while (top) pop();
+    }
+
+    vector<string> PathVector() const {
+        vector<string> revers;
+        Node* current = top;
+        while (current) {
+            revers.push_back(current->dir->name);
+            current = current->next;
         }
-        PathNode* temp = head;
-        if (temp && temp->dir->name == "root") {
-            cout << ""; 
-        }
-        while (temp) {
-            if (temp->dir->name == "root") {
-                cout << "/";
-            } else {
-                cout << temp->dir->name << (temp->next ? "/" : "");
-            }
-            temp = temp->next;
-        }
-        cout << endl;
+        reverse(revers.begin(), revers.end());
+        return revers;
     }
 };
 
-// 3.Command History Queue
+
 struct HistoryNode {
     string command;
     HistoryNode* next;
     HistoryNode(string cmd) : command(cmd), next(nullptr) {}
 };
-
 class History {
     HistoryNode* front;
     HistoryNode* rear;
@@ -139,11 +109,11 @@ public:
     History() : front(nullptr), rear(nullptr) {}
 
     void enqueue(const string& cmd) {
-        if (cmd.empty()) return;
         HistoryNode* newNode = new HistoryNode(cmd);
         if (!rear) {
             front = rear = newNode;
-        } else {
+        }
+        else {
             rear->next = newNode;
             rear = newNode;
         }
@@ -153,125 +123,135 @@ public:
         HistoryNode* temp = front;
         int count = 1;
         while (temp) {
-            cout << "  " << count++ << "  " << temp->command << endl;
+            cout << count++ << ": " << temp->command << endl;
             temp = temp->next;
         }
     }
 };
 
-// 4.Core File System Operations
-void cd(string path, PathList& pathList, DirectoryNode* root) {
-    if (path.empty() || path == "~") {
-        pathList.clear();
-        pathList.push(root);
-        DirectoryNode* home = findChild(root, "home");
-        if (home) pathList.push(home);
-        return;
-    }
 
+void cd(string path, Stack& List, DirectoryNode* root) {
     if (path == "..") {
-        pathList.removeLast();
+        if (!List.isEmpty()) {
+            List.pop();
+        }
         return;
     }
 
-    if (path == ".") return;
+    if (path[0] == '/') {
+        Stack temp;
+        temp.push(root);
+        stringstream ss(path);
+        string token;
+        DirectoryNode* current = root;
 
-    bool isAbsolute = (path[0] == '/');
-    stringstream ss(path);
-    string token;
-    
-    PathList tempPath;
-    if (isAbsolute) {
-        tempPath.push(root);
-    } else {
-        pathList.clear(); 
-        tempPath.push(root); 
-    }
-
-    DirectoryNode* current = isAbsolute ? root : pathList.Last();
-    
-    while (getline(ss, token, '/')) {
-        if (token.empty() || token == ".") continue;
-        if (token == "..") {
-            pathList.removeLast();
-            current = pathList.Last();
-            continue;
-        }
-
-        DirectoryNode* nextNode = findChild(current, token);
-        if (nextNode) {
-            if (nextNode->isFile) {
-                cout << "cd: not a directory: " << token << endl;
+        while (getline(ss, token, '/')) {
+            if (token.empty()) continue;
+            current = findChild(current, token);
+            if (current) {
+                temp.push(current);
+            } else {
+                cout << "not found: " << token << endl;
                 return;
             }
-            pathList.push(nextNode);
-            current = nextNode;
-        } else {
-            cout << "cd: no such file or directory: " << token << endl;
-            return;
+        }
+
+        List = temp;
+    } else {
+        DirectoryNode* current = List.peek();
+        DirectoryNode* child = findChild(current, path);
+        if (child) {
+            List.push(child);
         }
     }
 }
-
 void ls(DirectoryNode* current) {
     DirectoryNode* child = current->child;
     if (!child) {
-        return; 
+        cout << "(empty)\n";
+        return;
     }
     while (child) {
-        if (child->isFile) {
-            cout << child->name << "  "; 
-        } else {
-            cout << child->name << "/  "; 
-        }
+        cout << child->name << "\t";
         child = child->sibling;
     }
     cout << endl;
 }
-
 void mkdir(const string& name, DirectoryNode* current) {
     if (findChild(current, name)) {
-        cout << "mkdir: cannot create directory '" << name << "': File exists" << endl;
+        cout << "directory already exists: " << name << endl;
         return;
     }
-    DirectoryNode* newDir = new DirectoryNode(name, false);
+    DirectoryNode* newDir = new DirectoryNode(name);
     addChild(current, newDir);
+    cout << "Directory created: " << name << endl;
 }
-
-void touch(const string& name, DirectoryNode* current) {
-    if (findChild(current, name)) {
-        return; 
-    }
-    DirectoryNode* newFile = new DirectoryNode(name, true);
-    addChild(current, newFile); 
-}
-
 void rm(const string& name, DirectoryNode* current) {
     DirectoryNode* prev = nullptr;
     DirectoryNode* temp = current->child;
 
     while (temp) {
         if (temp->name == name) {
-            if (!temp->isFile && temp->child) {
-                cout << "rm: cannot remove '" << name << "': Is a directory and not empty" << endl;
+            if (temp->child) {
+                cout << "directory not empty: " << name << endl;
                 return;
             }
 
             if (prev) {
                 prev->sibling = temp->sibling;
-            } else {
+            }
+            else {
                 current->child = temp->sibling;
             }
             delete temp;
+            cout << "Deleted: " << name << endl;
             return;
         }
+
         prev = temp;
         temp = temp->sibling;
     }
-    cout << "rm: cannot remove '" << name << "': No such file or directory" << endl;
+
+    cout << "no such file or directory: " << name << endl;
+}
+void touch(const string& name, DirectoryNode* current) {
+    if (name.empty()) {
+        cout << "missing file name\n";
+        return;
+    }
+
+    DirectoryNode* existing = current->child;
+    while (existing) {
+        if (existing->name == name) {
+            cout << "cannot create file '" << name << "': File exists\n";
+            return;
+        }
+        existing = existing->sibling;
+    }
+
+    DirectoryNode* newFile = new DirectoryNode(name, true);
+    newFile->sibling = current->child;
+    current->child = newFile;
+
+    cout << "File '" << name << "' created.\n";
+}
+void pwd(Stack& pathStack) {
+    if (pathStack.isEmpty()) {
+        cout << "/" << endl;
+        return;
+    }
+
+    vector<string> path = pathStack.PathVector();
+
+    cout << "/";
+    for (size_t i = 0; i < path.size(); ++i) {
+        cout << path[i];
+        if (i != path.size() - 1) cout << "/";
+    }
+    cout << endl;
 }
 
-// 5.Initial File System Builder
+
 DirectoryNode* buildFileSystem() {
     DirectoryNode* root = new DirectoryNode("root");
 
@@ -292,8 +272,8 @@ DirectoryNode* buildFileSystem() {
     addChild(home, user);
     addChild(home, guest);
 
-    DirectoryNode* file1 = new DirectoryNode("file1.txt", true);
-    DirectoryNode* file2 = new DirectoryNode("file2.txt", true);
+    DirectoryNode* file1 = new DirectoryNode("file1.txt");
+    DirectoryNode* file2 = new DirectoryNode("file2.txt");
     DirectoryNode* documents = new DirectoryNode("Documents");
     addChild(user, file1);
     addChild(user, file2);
@@ -304,23 +284,113 @@ DirectoryNode* buildFileSystem() {
 
     return root;
 }
+bool isValidCommand(const string& cmd) {
+    string validCommands[] = { "cd", "ls", "pwd","touch", "mkdir", "rm", "history" };
+    for (const string& valid : validCommands) {
+        if (cmd == valid) return true;
+    }
+    return false;
+}
 
-// 6.Main Interactive Shell Loop
+
+void deleteDirectoryTree(DirectoryNode* node) {
+    if (!node) return;
+    deleteDirectoryTree(node->child);
+    deleteDirectoryTree(node->sibling);
+    delete node;
+}
+void saveDirectory(DirectoryNode* node, ofstream& file, int depth = 0) {
+    if (!node) return;
+    for (int i = 0; i < depth; ++i) {
+        file << "  ";
+    }
+    file << node->name << endl;
+    DirectoryNode* child = node->child;
+    while (child) {
+        saveDirectory(child, file, depth + 1);
+        child = child->sibling;
+    }
+}
+void save(const string& filename, DirectoryNode* root) {
+    ofstream file(filename);
+    if (!file.is_open()) {
+        cout << "cannot open file: " << filename << endl;
+        return;
+    }
+    saveDirectory(root, file);
+    file.close();
+    cout << "File system saved to " << filename << endl;
+}
+
+
+DirectoryNode* load(const string& filename) {
+    ifstream file(filename);
+    if (!file.is_open()) {
+        cout << "load: cannot open file: " << filename << endl;
+        return nullptr;
+    }
+
+    Stack stack;
+    DirectoryNode* root = nullptr;
+    string line;
+
+    while (getline(file, line)) {
+        int depth = 0;
+        while (depth * 2 < line.size() && line[depth * 2] == ' ') {
+            ++depth;
+        }
+
+        string name = line.substr(depth * 2);
+        if (name.empty()) continue;
+
+        bool isFile = false;
+        if (name.find('.') != string::npos) {
+            isFile = true;
+        }
+
+        DirectoryNode* newNode = new DirectoryNode(name, isFile);
+
+        if (depth == 0) {
+            root = newNode;
+            stack = Stack();
+            stack.push(root);
+        } else {
+            if (!stack.isEmpty()) {
+                DirectoryNode* parent = stack.peek();
+                if (!parent->child) {
+                    parent->child = newNode;
+                } else {
+                    DirectoryNode* temp = parent->child;
+                    while (temp->sibling) temp = temp->sibling;
+                    temp->sibling = newNode;
+                }
+            }
+            stack.push(newNode);
+        }
+    }
+
+    file.close();
+    if (!root) {
+        cout << "empty file or invalid format" << endl;
+        return nullptr;
+    }
+
+    cout << "File system loaded from " << filename << endl;
+    return root;
+}
+
+
 int main() {
     DirectoryNode* root = buildFileSystem();
-    PathList pathList;
+    Stack List;
     History history;
-    pathList.push(root);
+
+    List.push(root);
 
     string input;
     while (true) {
-        cout << "[linux-shell ";
-        pathList.print();
-        cout << "]$ ";
-        
+        cout << "$";
         getline(cin, input);
-        if (input.empty()) continue;
-        
         history.enqueue(input);
 
         if (input == "exit") break;
@@ -330,40 +400,66 @@ int main() {
         ss >> command;
         ss >> arg;
 
-        if (command == "cd") {
-            cd(arg, pathList, root);
+        if (command == "cd")
+        {
+            if (arg[0]=='/') {
+                List.clear();
+                List.push(root);
+                List.push(findChild(root, "home"));
+
+            }
+            cd(arg, List, root);
         }
-        else if (command == "pwd") {
-            pathList.print();
-        }
+        else if (command == "pwd")
+          {  ;
+            pwd(List);}
         else if (command == "touch") {
+            DirectoryNode* current = List.peek();
             if (!arg.empty())
-                touch(arg, pathList.Last());
+                touch(arg, current);
             else
-                cout << "touch: missing file operand" << endl;
+                cout << "Erore\n";
         }
-        else if (command == "mkdir") {
+        else if (command=="mkdir") {
+            DirectoryNode* current = List.peek();
             if (!arg.empty())
-                mkdir(arg, pathList.Last());
+                mkdir(arg, current);
             else
-                cout << "mkdir: missing operand" << endl;
+                cout << "Erore\n";
         }
         else if (command == "rm") {
+            DirectoryNode* current = List.peek();
             if (!arg.empty())
-                rm(arg, pathList.Last());
+                rm(arg, current);
             else
-                cout << "rm: missing operand" << endl;
+                cout << "Erore\n";
         }
         else if (command == "ls") {
-            ls(pathList.Last());
+            DirectoryNode* current = List.peek();
+            ls(current);
+        }
+        else if (command == "save") {
+            if (!arg.empty()){
+                save(arg, root);}
+        }
+        else if (command == "load") {
+            if (!arg.empty()) {
+                DirectoryNode* newRoot = load(arg);
+                if (newRoot) {
+                    deleteDirectoryTree(root);
+                    root = newRoot;
+                    List.clear();
+                    List.push(root);
+                }
+            }
         }
         else if (command == "history") {
             history.show();
         }
         else {
-            cout << command << ": command not found" << endl;
+            cout << "Invalid command.\n";
         }
     }
-
+    deleteDirectoryTree(root);
     return 0;
 }
